@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PaletteProof — proof your filament palette before you print</title>
+<meta name="description" content="Browser-only proofing for multi-color filament palettes: CIEDE2000 nearest-spool matching, contrast and color-vision checks, image palette extraction, printable proof sheet.">
+<style>
+:root{--ink:#17202b;--mut:#5b6b7d;--line:#d9e1ea;--bg:#f5f7fa;--card:#fff;--acc:#6c3df4;--warn:#9a5b00;--bad:#b42318;--ok:#067647}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:#101826;color:#fff;padding:34px 20px}header .wrap,main{max-width:1120px;margin:auto}h1{margin:0;font-size:42px;letter-spacing:-.02em}.tag{color:#c7d2e3;max-width:760px}
+main{padding:22px 20px 60px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:0 0 18px}h2{margin:0 0 8px;font-size:21px}h3{margin:16px 0 6px}.small{color:var(--mut);font-size:14px}
+label{display:block;font-weight:600;margin:10px 0 4px}input[type=text],textarea,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;font:inherit}textarea{min-height:150px;font-family:ui-monospace,Consolas,monospace;font-size:14px}
+.row{display:grid;grid-template-columns:52px 1fr 110px 84px;gap:8px;align-items:center;margin:8px 0}input[type=color]{width:52px;height:42px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:3px}
+button{background:var(--acc);color:#fff;border:0;border-radius:9px;padding:10px 14px;font:inherit;font-weight:650;cursor:pointer;margin:6px 6px 0 0}button.alt{background:#e9e4ff;color:#3d1d99}
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.sw{border:1px solid var(--line);border-radius:12px;overflow:hidden}.chip{height:74px;display:flex;align-items:flex-end;padding:8px;color:#fff;text-shadow:0 1px 3px #0009;font-weight:700}.sw .body{padding:10px}.pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:13px;font-weight:700}.ok{background:#dcfae6;color:var(--ok)}.warn{background:#fef0c7;color:var(--warn)}.bad{background:#fee4e2;color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:7px;text-align:left}.mini{display:inline-block;width:22px;height:22px;border:1px solid #0003;border-radius:5px;vertical-align:-6px;margin-right:6px}
+#proof{background:#fff;border:2px dashed #98a6ba;border-radius:14px;padding:18px}.proofgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}@media(max-width:700px){.proofgrid{grid-template-columns:repeat(2,1fr)}}
+footer{color:var(--mut);font-size:14px}@media print{header,.noprint{display:none}body{background:#fff}main{padding:0}}
+</style></head><body>
+<header><div class="wrap"><h1>PaletteProof</h1><p class="tag">Proof a multi-color filament palette <em>before</em> the print: match each design color to the closest spool you actually own (CIEDE2000 ΔE), catch colors that collapse into each other, check contrast and color-vision safety, then print a one-page proof sheet for the toolchanger.</p></div></header>
+<main>
+<div class="grid noprint">
+<section class="card"><h2>1 · Design colors (up to 4 toolheads)</h2><p class="small">Pick the colors from your model/artwork. “Share” is your rough estimate of how much of the model each color covers — it orders the proof sheet, largest first.</p><div id="targets"></div>
+<label for="sample">Try a sample palette</label><select id="sample"><option value="">— choose —</option><option value="poster">Poster: coral / teal / cream / ink</option><option value="signal">Signal: red / green / amber / white (watch the warnings)</option><option value="pastel">Pastel: four close pastels (watch the warnings)</option></select>
+<label for="img">…or extract colors from an image (stays in your browser)</label><input type="file" id="img" accept="image/*"><canvas id="cv" width="120" height="120" hidden></canvas><p class="small" id="imgnote"></p></section>
+<section class="card"><h2>2 · Your filament library</h2><p class="small">One spool per line: <code>name, #hex, material</code>. The starter list uses generic example colors — replace the hex values with your own spools (a photo color-picker reading of a printed swatch beats a product render). Screen hex is an approximation of printed plastic, never a guarantee.</p>
+<textarea id="lib" aria-label="Filament library"></textarea>
+<button id="analyze">Proof this palette</button><button class="alt" id="dljson">Download JSON</button><button class="alt" id="dlcsv">Download CSV</button></section>
+</div>
+<section class="card"><h2>3 · Nearest spool for each design color</h2><div class="swatches" id="results"></div><p class="small">ΔE00 guide: under 2 ≈ indistinguishable · 2–5 close · 5–10 visibly different · over 10 a different color — consider buying that spool or changing the design.</p></section>
+<section class="card"><h2>4 · Will the colors survive each other?</h2><div id="warnings"></div><h3>Color-vision simulation of the chosen spools</h3><div id="cvd"></div></section>
+<section class="card" id="proof"><h2>Proof sheet — load these slots</h2><p class="small" id="proofmeta"></p><div class="proofgrid" id="proofgrid"></div><p class="small">Print this page (or save as PDF) and keep it with the spools. Before a long print, print one small swatch chip per slot and compare it with this sheet in daylight — that physical check is the part no screen tool can do for you.</p><button class="noprint" onclick="window.print()">Print proof sheet</button><button class="alt noprint" id="dlsvg">Download SVG swatch card</button></section>
+<section class="card noprint"><h2>How it works, and its limits</h2><p>Matching uses CIEDE2000 color difference in CIELAB (D65), the standard perceptual ΔE — not RGB distance, which badly mis-ranks blues and neutrals. Contrast uses the WCAG relative-luminance ratio. Color-vision rows use common simulation matrices for protanopia, deuteranopia and tritanopia. Image extraction quantizes pixels and keeps the four most frequent distinct clusters.</p><p><strong>Honest limits:</strong> this is a browser proofing aid built and tested only in a web browser. It has <strong>not</strong> been tested on a Snapmaker U1 or any other printer, it does not read slicer files, and printed color shifts with material, temperature, layer height and lighting. Treat ΔE as a ranking, then verify with a printed chip.</p><p class="small" id="selftest"></p></section>
+<footer>PaletteProof · MIT licensed · No account, no uploads, no tracking — everything runs locally in this page.<br>AI disclosure: this project, including its code and text, was created with AI assistance and is disclosed as such wherever it is submitted. Example filament colors are generic placeholders, not measurements of any brand.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const DEFAULT_LIB=["Example PLA White,#f4f4f2,PLA","Example PLA Black,#1b1e24,PLA","Example PLA Red,#c62f2f,PLA","Example PLA Orange,#e87a1e,PLA","Example PLA Yellow,#f2c230,PLA","Example PLA Green,#2e9e5b,PLA","Example PLA Teal,#128091,PLA","Example PLA Blue,#2456c8,PLA","Example PLA Purple,#6c3df4,PLA","Example PLA Pink,#ef8fb5,PLA","Example PLA Coral,#ff6f61,PLA","Example PLA Cream,#f3e5c3,PLA","Example PLA Grey,#8a94a3,PLA","Example PLA Brown,#7a4a2b,PLA","Example PETG Translucent,#cfd8dc,PETG"].join("\n");
+let targets=[{name:"Coral accent",hex:"#ff6f61",share:25},{name:"Teal body",hex:"#0f7d8c",share:40},{name:"Cream face",hex:"#f6ead2",share:25},{name:"Ink outline",hex:"#20242e",share:10}];
+function hexRgb(h){h=h.trim().replace(/^#/,'');if(h.length===3)h=[...h].map(c=>c+c).join('');const n=parseInt(h,16);return{r:(n>>16)&255,g:(n>>8)&255,b:n&255}}
+function rgbHex(r,g,b){return '#'+[r,g,b].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('')}
+function lab(hex){let{r,g,b}=hexRgb(hex);const f=v=>{v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)};r=f(r);g=f(g);b=f(b);
+ let x=(r*0.4124+g*0.3576+b*0.1805)/0.95047,y=r*0.2126+g*0.7152+b*0.0722,z=(r*0.0193+g*0.1192+b*0.9505)/1.08883;
+ const t=v=>v>0.008856?Math.cbrt(v):7.787*v+16/116;x=t(x);y=t(y);z=t(z);return{L:116*y-16,a:500*(x-y),b:200*(y-z)}}
+function dE00(h1,h2){const A=lab(h1),B=lab(h2),rad=Math.PI/180;
+ const C1=Math.hypot(A.a,A.b),C2=Math.hypot(B.a,B.b),Cb=(C1+C2)/2,G=0.5*(1-Math.sqrt(Math.pow(Cb,7)/(Math.pow(Cb,7)+Math.pow(25,7))));
+ const a1=(1+G)*A.a,a2=(1+G)*B.a,C1p=Math.hypot(a1,A.b),C2p=Math.hypot(a2,B.b);
+ const hp=(a,b)=>{if(a===0&&b===0)return 0;let h=Math.atan2(b,a)/rad;return h<0?h+360:h};
+ const h1p=hp(a1,A.b),h2p=hp(a2,B.b),dLp=B.L-A.L,dCp=C2p-C1p;
+ let dhp=h2p-h1p;if(C1p*C2p===0)dhp=0;else if(dhp>180)dhp-=360;else if(dhp<-180)dhp+=360;
+ const dHp=2*Math.sqrt(C1p*C2p)*Math.sin(dhp*rad/2),Lbp=(A.L+B.L)/2,Cbp=(C1p+C2p)/2;
+ let hbp;if(C1p*C2p===0)hbp=h1p+h2p;else if(Math.abs(h1p-h2p)<=180)hbp=(h1p+h2p)/2;else hbp=(h1p+h2p+(h1p+h2p<360?360:-360))/2;
+ const T=1-0.17*Math.cos((hbp-30)*rad)+0.24*Math.cos(2*hbp*rad)+0.32*Math.cos((3*hbp+6)*rad)-0.20*Math.cos((4*hbp-63)*rad);
+ const dTheta=30*Math.exp(-Math.pow((hbp-275)/25,2)),Rc=2*Math.sqrt(Math.pow(Cbp,7)/(Math.pow(Cbp,7)+Math.pow(25,7)));
+ const Sl=1+(0.015*Math.pow(Lbp-50,2))/Math.sqrt(20+Math.pow(Lbp-50,2)),Sc=1+0.045*Cbp,Sh=1+0.015*Cbp*T;
+ const Rt=-Math.sin(2*dTheta*rad)*Rc;
+ return Math.sqrt(Math.pow(dLp/Sl,2)+Math.pow(dCp/Sc,2)+Math.pow(dHp/Sh,2)+Rt*(dCp/Sc)*(dHp/Sh))}
+function lum(hex){const{r,g,b}=hexRgb(hex);const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)}
+function contrast(h1,h2){const a=lum(h1),b=lum(h2);return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)}
+const CVD={Protanopia:[0.567,0.433,0,0.558,0.442,0,0,0.242,0.758],Deuteranopia:[0.625,0.375,0,0.7,0.3,0,0,0.3,0.7],Tritanopia:[0.95,0.05,0,0,0.433,0.567,0,0.475,0.525]};
+function simulate(hex,m){const{r,g,b}=hexRgb(hex);return rgbHex(m[0]*r+m[1]*g+m[2]*b,m[3]*r+m[4]*g+m[5]*b,m[6]*r+m[7]*g+m[8]*b)}
+function parseLib(){return $('lib').value.split(/\n+/).map(l=>l.split(',').map(s=>s.trim())).filter(p=>p.length>=2&&/^#?[0-9a-fA-F]{6}$/.test(p[1])).map(p=>({name:p[0],hex:p[1].startsWith('#')?p[1]:'#'+p[1],material:p[2]||''}))}
+function renderTargets(){$('targets').innerHTML=targets.map((t,i)=>'<div class="row"><input type="color" data-i="'+i+'" data-k="hex" value="'+t.hex+'" aria-label="color '+(i+1)+'"><input type="text" data-i="'+i+'" data-k="name" value="'+t.name.replace(/"/g,'&quot;')+'" aria-label="name '+(i+1)+'"><input type="text" data-i="'+i+'" data-k="hextext" value="'+t.hex+'" aria-label="hex '+(i+1)+'"><input type="text" data-i="'+i+'" data-k="share" value="'+t.share+'" aria-label="share percent '+(i+1)+'" title="share %"></div>').join('');
+ document.querySelectorAll('#targets input').forEach(el=>el.addEventListener('input',e=>{const i=+e.target.dataset.i,k=e.target.dataset.k;if(k==='hex'||k==='hextext'){if(/^#?[0-9a-fA-F]{6}$/.test(e.target.value.trim())){targets[i].hex=e.target.value.trim().startsWith('#')?e.target.value.trim():'#'+e.target.value.trim();renderTargets()}}else if(k==='share')targets[i].share=Math.max(0,+e.target.value||0);else targets[i].name=e.target.value;analyze()}))}
+let last=[];
+function verdict(d){return d<2?['ok','indistinguishable']:d<5?['ok','close match']:d<10?['warn','visibly different']:['bad','different color']}
+function analyze(){const lib=parseLib();if(!lib.length){$('results').innerHTML='<p>Add at least one spool to the library.</p>';return}
+ const ordered=[...targets].sort((a,b)=>b.share-a.share);
+ last=ordered.map((t,slot)=>{const ranked=lib.map(s=>({...s,d:dE00(t.hex,s.hex)})).sort((a,b)=>a.d-b.d);return{slot:'T'+slot,target:t,best:ranked[0],second:ranked[1]}});
+ $('results').innerHTML=last.map(r=>{const[v,txt]=verdict(r.best.d);return '<div class="sw"><div class="chip" style="background:'+r.best.hex+'">'+r.slot+' · '+r.best.name+'</div><div class="body"><span class="mini" style="background:'+r.target.hex+'"></span>design <b>'+r.target.name+'</b> '+r.target.hex+'<br><span class="mini" style="background:'+r.best.hex+'"></span>spool <b>'+r.best.hex+'</b> '+(r.best.material||'')+'<br>ΔE00 <b>'+r.best.d.toFixed(2)+'</b> <span class="pill '+v+'">'+txt+'</span>'+(r.second?'<br><span class="small">next best: '+r.second.name+' (ΔE '+r.second.d.toFixed(2)+')</span>':'')+'</div></div>'}).join('');
+ const warns=[];
+ for(let i=0;i<last.length;i++)for(let j=i+1;j<last.length;j++){const A=last[i],B=last[j],d=dE00(A.best.hex,B.best.hex),c=contrast(A.best.hex,B.best.hex);
+  if(d<8)warns.push('<span class="pill bad">collapse risk</span> '+A.slot+' '+A.best.name+' and '+B.slot+' '+B.best.name+' are only ΔE '+d.toFixed(1)+' apart as printed colors — details between them may disappear.');
+  else if(c<1.6)warns.push('<span class="pill warn">low contrast</span> '+A.slot+' vs '+B.slot+': contrast '+c.toFixed(2)+' — fine for large areas, weak for text or fine lines.');
+  for(const[name,m]of Object.entries(CVD)){const sd=dE00(simulate(A.best.hex,m),simulate(B.best.hex,m));if(sd<8&&d>=8)warns.push('<span class="pill warn">'+name+'</span> '+A.slot+' and '+B.slot+' separate normally (ΔE '+d.toFixed(1)+') but collapse to ΔE '+sd.toFixed(1)+' under '+name.toLowerCase()+' simulation — do not encode meaning in this pair alone.');}}
+ const dup=last.filter((r,i)=>last.findIndex(x=>x.best.name===r.best.name)!==i);
+ if(dup.length)warns.push('<span class="pill warn">same spool twice</span> Two design colors matched the same spool — you may not need four toolheads for this palette, or one design color needs a different spool.');
+ $('warnings').innerHTML=warns.length?'<ul>'+warns.map(w=>'<li>'+w+'</li>').join('')+'</ul>':'<p><span class="pill ok">no warnings</span> Every pair stays separated, including under color-vision simulation.</p>';
+ $('cvd').innerHTML='<table><tr><th>Simulation</th>'+last.map(r=>'<th>'+r.slot+'</th>').join('')+'</tr>'+Object.entries(CVD).map(([name,m])=>'<tr><td>'+name+'</td>'+last.map(r=>{const s=simulate(r.best.hex,m);return '<td><span class="mini" style="background:'+s+'"></span>'+s+'</td>'}).join('')+'</tr>').join('')+'</table>';
+ $('proofmeta').textContent='Generated '+new Date().toLocaleString()+' · Slots ordered by estimated coverage, largest first. Screen colors are approximations — verify with printed chips.';
+ $('proofgrid').innerHTML=last.map(r=>'<div class="sw"><div class="chip" style="background:'+r.best.hex+'">'+r.slot+'</div><div class="body"><b>'+r.best.name+'</b><br>'+r.best.hex+' '+(r.best.material||'')+'<br><span class="small">for “'+r.target.name+'” '+r.target.hex+' · ΔE '+r.best.d.toFixed(2)+' · ~'+r.target.share+'% coverage</span></div></div>').join('');}
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$('dljson').onclick=()=>download('paletteproof.json',JSON.stringify(last.map(r=>({slot:r.slot,design:r.target,spool:r.best,deltaE00:+r.best.d.toFixed(3)})),null,2),'application/json');
+$('dlcsv').onclick=()=>download('paletteproof.csv','slot,design_name,design_hex,spool_name,spool_hex,material,deltaE00\n'+last.map(r=>[r.slot,r.target.name,r.target.hex,r.best.name,r.best.hex,r.best.material,r.best.d.toFixed(3)].join(',')).join('\n'),'text/csv');
+$('dlsvg').onclick=()=>{const cards=last.map((r,i)=>'<g transform="translate('+(20+i*230)+',20)"><rect width="210" height="120" rx="12" fill="'+r.best.hex+'"/><text x="14" y="100" font-family="sans-serif" font-size="20" font-weight="700" fill="#fff">'+r.slot+'</text><text y="150" font-family="sans-serif" font-size="16">'+r.best.name+'</text><text y="174" font-family="sans-serif" font-size="14" fill="#555">'+r.best.hex+' · ΔE '+r.best.d.toFixed(2)+'</text></g>').join('');
+ download('paletteproof-swatch-card.svg','<svg xmlns="http://www.w3.org/2000/svg" width="'+(40+last.length*230)+'" height="220"><rect width="100%" height="100%" fill="white"/><text x="20" y="18" font-family="sans-serif" font-size="13" fill="#555">PaletteProof swatch card — screen approximation, verify with printed chips</text>'+cards+'</svg>','image/svg+xml')};
+$('sample').onchange=e=>{const S={poster:[['Coral accent','#ff6f61',25],['Teal body','#0f7d8c',40],['Cream face','#f6ead2',25],['Ink outline','#20242e',10]],signal:[['Red','#d92b2b',30],['Green','#2e9e5b',30],['Amber','#f2a81d',20],['White','#ffffff',20]],pastel:[['Blush','#f6c9d4',25],['Butter','#f7e3ae',25],['Mint','#c4e8d2',25],['Sky','#c2dcf2',25]]};if(S[e.target.value]){targets=S[e.target.value].map(a=>({name:a[0],hex:a[1],share:a[2]}));renderTargets();analyze()}};
+$('img').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();img.onload=()=>{const cv=$('cv'),x=cv.getContext('2d');x.drawImage(img,0,0,120,120);const d=x.getImageData(0,0,120,120).data,buckets={};
+ for(let i=0;i<d.length;i+=16){if(d[i+3]<200)continue;const key=[d[i],d[i+1],d[i+2]].map(v=>Math.round(v/32)*32).join(',');buckets[key]=(buckets[key]||0)+1}
+ const top=Object.entries(buckets).sort((a,b)=>b[1]-a[1]).map(([k])=>k.split(',').map(Number));const picked=[];
+ for(const c of top){const h=rgbHex(c[0],c[1],c[2]);if(picked.every(p=>dE00(p,h)>18))picked.push(h);if(picked.length===4)break}
+ while(picked.length<4)picked.push('#888888');targets=picked.map((h,i)=>({name:'Image color '+(i+1),hex:h,share:25}));renderTargets();analyze();$('imgnote').textContent='Extracted '+picked.join(', ')+' — image was processed locally and never uploaded.'};img.src=URL.createObjectURL(f)};
+$('analyze').onclick=analyze;$('lib').addEventListener('input',analyze);
+$('lib').value=DEFAULT_LIB;renderTargets();analyze();
+$('selftest').textContent='Built-in checks: ΔE00 of a color with itself = '+dE00('#ff6f61','#ff6f61').toFixed(3)+' (expect 0) · black/white contrast = '+contrast('#000000','#ffffff').toFixed(2)+' (expect 21).';
+</script></body></html>
